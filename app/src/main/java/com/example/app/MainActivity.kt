@@ -568,12 +568,12 @@ fun CodeSnapScreen() {
                             .heightIn(max = 340.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .border(1.dp, Color(0xFF262626), RoundedCornerShape(10.dp))
-                            .verticalScroll(rememberScrollState())
                     ) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
                             contentDescription = "Vista previa Parte 1",
                             modifier = Modifier.fillMaxWidth(),
+                            alignment = Alignment.TopCenter,
                             contentScale = ContentScale.FillWidth
                         )
                     }
