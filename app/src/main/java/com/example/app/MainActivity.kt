@@ -4,9 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -17,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,16 +42,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -59,6 +69,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -95,6 +106,11 @@ private val AmoledColors = darkColorScheme(
     outline = Color(0xFF262626)
 )
 
+private data class FileManagerApp(
+    val label: String,
+    val packageName: String
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -113,10 +129,28 @@ class MainActivity : ComponentActivity() {
 fun CodeSnapScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("codesnap_prefs", Context.MODE_PRIVATE) }
 
     var fileName by remember { mutableStateOf("") }
     var rawText by remember { mutableStateOf("") }
     var hasCustomFile by remember { mutableStateOf(false) }
+
+    var savedOutputTreeUri by remember {
+        mutableStateOf(prefs.getString("output_tree_uri", null)?.let { Uri.parse(it) })
+    }
+    var savedOutputFolderName by remember {
+        mutableStateOf(prefs.getString("output_folder_name", null))
+    }
+
+    var rememberedManagerPkg by remember {
+        mutableStateOf(prefs.getString("remembered_fm_pkg", null))
+    }
+    var rememberedManagerLabel by remember {
+        mutableStateOf(prefs.getString("remembered_fm_label", null))
+    }
+    var showFileManagerDialog by remember { mutableStateOf(false) }
+    var rememberChoiceChecked by remember { mutableStateOf(true) }
+    val installedManagers = remember { queryInstalledFileManagers(context) }
 
     val presets = listOf(2000, 3000, 3500, 4000, 5000, 6000, 7000)
     var charLimit by remember { mutableIntStateOf(3500) }
@@ -171,9 +205,10 @@ fun CodeSnapScreen() {
         }
     }
 
-    val openDocLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    val pickDocumentResultLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
         if (uri != null) {
             scope.launch {
                 runCatching {
@@ -193,6 +228,152 @@ fun CodeSnapScreen() {
                 }
             }
         }
+    }
+
+    val pickOutputFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            }
+            val folderTitle = resolveTreeFolderLabel(treeUri)
+            savedOutputTreeUri = treeUri
+            savedOutputFolderName = folderTitle
+            prefs.edit()
+                .putString("output_tree_uri", treeUri.toString())
+                .putString("output_folder_name", folderTitle)
+                .apply()
+            Toast.makeText(context, "Carpeta guardada: $folderTitle", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchWithFileManager(targetPackage: String?) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/*", "application/octet-stream"))
+            addCategory(Intent.CATEGORY_OPENABLE)
+            if (!targetPackage.isNullOrBlank()) {
+                setPackage(targetPackage)
+            }
+        }
+        runCatching {
+            pickDocumentResultLauncher.launch(intent)
+        }.onFailure {
+            val fallback = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            pickDocumentResultLauncher.launch(fallback)
+        }
+    }
+
+    fun onRequestSelectDocument() {
+        if (!rememberedManagerPkg.isNullOrBlank()) {
+            launchWithFileManager(rememberedManagerPkg)
+        } else {
+            rememberChoiceChecked = true
+            showFileManagerDialog = true
+        }
+    }
+
+    if (showFileManagerDialog) {
+        AlertDialog(
+            onDismissRequest = { showFileManagerDialog = false },
+            containerColor = Color(0xFF141414),
+            title = {
+                Text("Elegir gestor de archivos", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Selecciona con qué aplicación quieres abrir tu documento .txt:",
+                        color = Color(0xFFB0B0B0),
+                        fontSize = 12.sp
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        installedManagers.forEach { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF1E1E1E))
+                                    .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        if (rememberChoiceChecked) {
+                                            rememberedManagerPkg = app.packageName
+                                            rememberedManagerLabel = app.label
+                                            prefs.edit()
+                                                .putString("remembered_fm_pkg", app.packageName)
+                                                .putString("remembered_fm_label", app.label)
+                                                .apply()
+                                        }
+                                        showFileManagerDialog = false
+                                        launchWithFileManager(app.packageName)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color(0xFF00E676), modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Text(app.packageName, color = Color(0xFF888888), fontSize = 10.sp)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1E1E1E))
+                                .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showFileManagerDialog = false
+                                    launchWithFileManager(null)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = Color(0xFF00E676), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("Selector del sistema Android", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { rememberChoiceChecked = !rememberChoiceChecked }
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = rememberChoiceChecked,
+                            onCheckedChange = { rememberChoiceChecked = it },
+                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF00E676), checkmarkColor = Color.Black)
+                        )
+                        Text(
+                            text = "Recordar este gestor de archivos",
+                            color = Color(0xFFE0E0E0),
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFileManagerDialog = false }) {
+                    Text("Cancelar", color = Color(0xFF00E676))
+                }
+            }
+        )
     }
 
     Scaffold(containerColor = Color(0xFF000000)) { innerPadding ->
@@ -245,7 +426,7 @@ fun CodeSnapScreen() {
 
             SectionCard(title = "1. Documento .txt") {
                 Button(
-                    onClick = { openDocLauncher.launch(arrayOf("text/*", "*/*")) },
+                    onClick = { onRequestSelectDocument() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
@@ -264,7 +445,36 @@ fun CodeSnapScreen() {
                     )
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (!rememberedManagerLabel.isNullOrBlank()) {
+                            "Gestor recordado: $rememberedManagerLabel"
+                        } else {
+                            "Gestor: Preguntar al abrir"
+                        },
+                        fontSize = 11.sp,
+                        color = Color(0xFF9E9E9E)
+                    )
+                    TextButton(
+                        onClick = {
+                            rememberChoiceChecked = !rememberedManagerPkg.isNullOrBlank()
+                            showFileManagerDialog = true
+                        }
+                    ) {
+                        Text(
+                            text = if (!rememberedManagerPkg.isNullOrBlank()) "Cambiar gestor" else "Elegir gestor",
+                            color = Color(0xFF00E676),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
                 if (hasCustomFile && rawText.isNotBlank()) {
                     val lineCount = remember(rawText) { rawText.replace("\r\n", "\n").split("\n").size }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,7 +495,52 @@ fun CodeSnapScreen() {
                 }
             }
 
-            SectionCard(title = "2. Caracteres por Fotografía") {
+            SectionCard(title = "2. Carpeta de Destino") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = savedOutputFolderName ?: "Pictures/CapturasCodigo (Predeterminada)",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = if (savedOutputTreeUri != null) "Carpeta personalizada recordada" else "Se guardará en la galería por defecto",
+                            color = Color(0xFF9E9E9E),
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { pickOutputFolderLauncher.launch(savedOutputTreeUri) },
+                        border = BorderStroke(1.dp, Color(0xFF00E676)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = Color(0xFF00E676), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Elegir carpeta", color = Color(0xFF00E676), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (savedOutputTreeUri != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            savedOutputTreeUri = null
+                            savedOutputFolderName = null
+                            prefs.edit().remove("output_tree_uri").remove("output_folder_name").apply()
+                            Toast.makeText(context, "Restaurada carpeta por defecto", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Restaurar carpeta predeterminada", color = Color(0xFF9E9E9E), fontSize = 11.sp)
+                    }
+                }
+            }
+
+            SectionCard(title = "3. Caracteres por Fotografía") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -359,7 +614,7 @@ fun CodeSnapScreen() {
                 onClick = {
                     if (!hasCustomFile || chunks.isEmpty()) {
                         Toast.makeText(context, "Primero añade un documento .txt", Toast.LENGTH_SHORT).show()
-                        openDocLauncher.launch(arrayOf("text/*", "*/*"))
+                        onRequestSelectDocument()
                         return@Button
                     }
                     isProcessing = true
@@ -373,7 +628,9 @@ fun CodeSnapScreen() {
                                 chunks = chunks,
                                 formats = selectedFormats,
                                 theme = captureTheme,
-                                fontOption = fontOption
+                                fontOption = fontOption,
+                                customTreeUri = savedOutputTreeUri,
+                                customFolderLabel = savedOutputFolderName
                             ) { cur, tot ->
                                 progressCurrent = cur
                                 progressTotal = tot
@@ -382,7 +639,7 @@ fun CodeSnapScreen() {
                             exportSummary = summary
                             Toast.makeText(
                                 context,
-                                "Convertidas ${summary.totalFilesSaved} imagen(es) individuales en Galería",
+                                "Convertidas ${summary.totalFilesSaved} imagen(es) en ${summary.folderDisplay}",
                                 Toast.LENGTH_LONG
                             ).show()
                         }.onFailure { err ->
@@ -486,7 +743,7 @@ fun CodeSnapScreen() {
                 }
             }
 
-            SectionCard(title = "3. Formatos de Salida") {
+            SectionCard(title = "4. Formatos de Salida") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -513,7 +770,7 @@ fun CodeSnapScreen() {
                 }
             }
 
-            SectionCard(title = "4. Apariencia y Lectura") {
+            SectionCard(title = "5. Apariencia y Lectura") {
                 Text("Tema de captura:", fontSize = 12.sp, color = Color(0xFF9E9E9E))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CaptureTheme.entries.forEach { theme ->
@@ -597,6 +854,34 @@ private fun LiveErrorBanner(errorText: String, onCopy: () -> Unit, onDismiss: ()
             }
         }
     }
+}
+
+private fun queryInstalledFileManagers(context: Context): List<FileManagerApp> {
+    val pm = context.packageManager
+    val probeIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+        type = "*/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+    }
+    val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+    }
+    return resolved
+        .mapNotNull { info ->
+            val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+            if (pkg == context.packageName) return@mapNotNull null
+            val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+            FileManagerApp(label = label, packageName = pkg)
+        }
+        .distinctBy { it.packageName }
+        .sortedBy { it.label.lowercase() }
+}
+
+private fun resolveTreeFolderLabel(treeUri: Uri): String {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return "Carpeta personalizada"
+    return docId.substringAfter(":", docId).ifBlank { "Almacenamiento principal" }
 }
 
 private fun queryFileName(context: Context, uri: Uri): String {

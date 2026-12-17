@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.text.Layout
 import android.text.Spannable
@@ -269,6 +270,8 @@ object CodeSnapEngine {
         formats: Set<ExportFormat>,
         theme: CaptureTheme,
         fontOption: FontOption,
+        customTreeUri: Uri? = null,
+        customFolderLabel: String? = null,
         onProgress: (current: Int, total: Int) -> Unit
     ): ExportSummary = withContext(Dispatchers.IO) {
         val cleanBaseName = fileName.substringBeforeLast(".")
@@ -286,6 +289,9 @@ object CodeSnapEngine {
         val savedUris = mutableListOf<Uri>()
         val partDigits = maxOf(2, chunks.size.toString().length)
         val activeFormats = formats.ifEmpty { setOf(ExportFormat.WEBP_LOSSLESS) }
+        val customTargetSubDirUri = if (customTreeUri != null) {
+            createSubdirectoryInTree(context, customTreeUri, folderName)
+        } else null
 
         ZipOutputStream(FileOutputStream(zipFile)).use { zipOut ->
             chunks.forEachIndexed { index, chunk ->
@@ -300,7 +306,11 @@ object CodeSnapEngine {
                         FileOutputStream(tempImg).use { fos ->
                             compressBitmap(bitmap, fmt, fos)
                         }
-                        val uri = insertIntoMediaStore(context, relativeFolder, imgName, fmt, tempImg)
+                        val uri = if (customTargetSubDirUri != null) {
+                            insertIntoDocumentTree(context, customTargetSubDirUri, imgName, fmt, tempImg)
+                        } else {
+                            insertIntoMediaStore(context, relativeFolder, imgName, fmt, tempImg)
+                        }
                         if (uri != null) savedUris.add(uri)
 
                         zipOut.putNextEntry(ZipEntry(imgName))
@@ -320,10 +330,16 @@ object CodeSnapEngine {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zipFile)
         }.getOrNull()
 
+        val displayLocation = if (customTargetSubDirUri != null) {
+            "${customFolderLabel ?: "Carpeta elegida"}/$folderName"
+        } else {
+            relativeFolder
+        }
+
         ExportSummary(
             imageUris = savedUris,
             zipUri = zipUri,
-            folderDisplay = relativeFolder,
+            folderDisplay = displayLocation,
             totalFilesSaved = savedUris.size
         )
     }
@@ -341,6 +357,40 @@ object CodeSnapEngine {
             ExportFormat.PNG -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             ExportFormat.JPG -> bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
         }
+    }
+
+    private fun createSubdirectoryInTree(context: Context, treeUri: Uri, subDirName: String): Uri? {
+        return runCatching {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+            DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                subDirName
+            ) ?: parentDocUri
+        }.getOrNull()
+    }
+
+    private fun insertIntoDocumentTree(
+        context: Context,
+        targetDirUri: Uri,
+        displayName: String,
+        format: ExportFormat,
+        sourceFile: File
+    ): Uri? {
+        return runCatching {
+            val docUri = DocumentsContract.createDocument(
+                context.contentResolver,
+                targetDirUri,
+                format.mime,
+                displayName
+            ) ?: return null
+            context.contentResolver.openOutputStream(docUri)?.use { out ->
+                sourceFile.inputStream().use { input -> input.copyTo(out) }
+            }
+            docUri
+        }.getOrNull()
     }
 
     private fun insertIntoMediaStore(
