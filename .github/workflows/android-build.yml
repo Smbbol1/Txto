@@ -33,7 +33,7 @@ jobs:
           APP_KEYSTORE_PASSWORD: ${{ secrets.APP_KEYSTORE_PASSWORD }}
           APP_KEY_ALIAS: ${{ secrets.APP_KEY_ALIAS }}
           APP_KEY_PASSWORD: ${{ secrets.APP_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --max-workers=2 || (sleep 15 && ./gradlew assembleDebug --max-workers=2)
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
