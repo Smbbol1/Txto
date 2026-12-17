@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
@@ -50,7 +51,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -114,17 +114,13 @@ fun CodeSnapScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var fileName by remember { mutableStateOf("Ejemplo.kt") }
-    var rawText by remember {
-        mutableStateOf(
-            "package com.example.demo\n\n// Muestra de vista previa en vivo\nfun saludar(usuario: String): String {\n    val mensaje = \"Hola \$usuario, listo para capturar\"\n    if (mensaje.isNotEmpty()) {\n        return mensaje\n    }\n    return \"Vacío\"\n}"
-        )
-    }
+    var fileName by remember { mutableStateOf("") }
+    var rawText by remember { mutableStateOf("") }
     var hasCustomFile by remember { mutableStateOf(false) }
 
-    val presets = listOf(2500, 3700, 4500)
-    var charLimit by remember { mutableIntStateOf(3700) }
-    var charInput by remember { mutableStateOf("3700") }
+    val presets = listOf(2000, 3000, 3500, 4000, 5000, 6000, 7000)
+    var charLimit by remember { mutableIntStateOf(3500) }
+    var charInput by remember { mutableStateOf("3500") }
 
     var selectedFormats by remember { mutableStateOf(setOf(ExportFormat.WEBP_LOSSLESS)) }
     var captureTheme by remember { mutableStateOf(CaptureTheme.DARK) }
@@ -137,14 +133,24 @@ fun CodeSnapScreen() {
     var liveError by remember { mutableStateOf<String?>(null) }
 
     val chunks = remember(rawText, charLimit) {
-        runCatching { CodeSnapEngine.splitContentIntoChunks(rawText, charLimit) }
-            .onFailure { liveError = "Error al dividir texto: ${it.stackTraceToString()}" }
-            .getOrDefault(emptyList())
+        if (rawText.isBlank()) {
+            emptyList()
+        } else {
+            runCatching { CodeSnapEngine.splitContentIntoChunks(rawText, charLimit) }
+                .onFailure { liveError = "Error al dividir texto: ${it.stackTraceToString()}" }
+                .getOrDefault(emptyList())
+        }
     }
 
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(chunks, captureTheme, fontOption, fileName) {
-        val firstChunk = chunks.firstOrNull() ?: return@LaunchedEffect
+        val firstChunk = chunks.firstOrNull()
+        if (firstChunk == null) {
+            val old = previewBitmap
+            previewBitmap = null
+            if (old != null && !old.isRecycled) old.recycle()
+            return@LaunchedEffect
+        }
         val rendered = withContext(Dispatchers.Default) {
             runCatching {
                 CodeSnapEngine.renderChunkBitmap(fileName, firstChunk, captureTheme, fontOption)
@@ -174,16 +180,16 @@ fun CodeSnapScreen() {
                     val name = queryFileName(context, uri)
                     val content = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                            ?: error("No se pudo leer el contenido del archivo")
+                            ?: error("No se pudo leer el contenido del documento")
                     }
-                    if (content.isBlank()) error("El archivo seleccionado está vacío")
+                    if (content.isBlank()) error("El documento .txt seleccionado está vacío")
                     fileName = name
                     rawText = content
                     hasCustomFile = true
                     exportSummary = null
                     liveError = null
                 }.onFailure {
-                    liveError = "Fallo al cargar archivo: ${it.message}\n${it.stackTraceToString()}"
+                    liveError = "Fallo al cargar documento: ${it.message}\n${it.stackTraceToString()}"
                 }
             }
         }
@@ -205,13 +211,13 @@ fun CodeSnapScreen() {
             ) {
                 Column {
                     Text(
-                        text = "CodeSnap Pro",
+                        text = "Texto a Imágenes Pro",
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
-                        text = "Código a capturas nítidas sin cortes",
+                        text = "Convierte documentos .txt en imágenes individuales",
                         fontSize = 12.sp,
                         color = Color(0xFF9E9E9E)
                     )
@@ -237,10 +243,12 @@ fun CodeSnapScreen() {
                 )
             }
 
-            SectionCard(title = "1. Archivo Fuente") {
+            SectionCard(title = "1. Documento .txt") {
                 Button(
-                    onClick = { openDocLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { openDocLauncher.launch(arrayOf("text/*", "*/*")) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF00E676),
                         contentColor = Color.Black
@@ -250,20 +258,34 @@ fun CodeSnapScreen() {
                     Icon(Icons.Default.UploadFile, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (hasCustomFile) "Cambiar archivo ($fileName)" else "Seleccionar archivo (.txt / código)",
-                        fontWeight = FontWeight.Bold
+                        text = if (hasCustomFile) "Cambiar documento ($fileName)" else "Añadir documento .txt",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                val lineCount = remember(rawText) { rawText.replace("\r\n", "\n").split("\n").size }
-                Text(
-                    text = "Archivo: $fileName • ${rawText.length} caracteres • $lineCount líneas • ${chunks.size} partes",
-                    fontSize = 12.sp,
-                    color = Color(0xFFBDBDBD)
-                )
+
+                Spacer(Modifier.height(10.dp))
+                if (hasCustomFile && rawText.isNotBlank()) {
+                    val lineCount = remember(rawText) { rawText.replace("\r\n", "\n").split("\n").size }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFF00E676), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "$fileName • ${rawText.length} caracteres • $lineCount líneas • ${chunks.size} imagen(es)",
+                            fontSize = 12.sp,
+                            color = Color(0xFFE0E0E0)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Ningún documento .txt cargado. Presiona el botón verde para añadir tu archivo.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF9E9E9E)
+                    )
+                }
             }
 
-            SectionCard(title = "2. Límite de Caracteres por Captura") {
+            SectionCard(title = "2. Caracteres por Fotografía") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -275,7 +297,7 @@ fun CodeSnapScreen() {
                                 charLimit = preset
                                 charInput = preset.toString()
                             },
-                            label = { Text("%,d".format(preset)) },
+                            label = { Text("%,d".format(preset), fontWeight = FontWeight.SemiBold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Color(0xFF00E676),
                                 selectedLabelColor = Color.Black
@@ -303,7 +325,7 @@ fun CodeSnapScreen() {
                             charLimit = parsed
                         }
                     },
-                    label = { Text("Cantidad exacta (mín. 300)") },
+                    label = { Text("Cantidad exacta de caracteres (mín. 300)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -314,7 +336,157 @@ fun CodeSnapScreen() {
                 )
             }
 
-            SectionCard(title = "3. Formatos de Salida (Selección Múltiple)") {
+            if (isProcessing) {
+                SectionCard(title = "Convirtiendo documento a imágenes") {
+                    Text(
+                        text = "Generando imagen $progressCurrent de $progressTotal...",
+                        color = Color(0xFF00E676),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val ratio = if (progressTotal > 0) progressCurrent.toFloat() / progressTotal else 0f
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        color = Color(0xFF00E676),
+                        trackColor = Color(0xFF262626)
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    if (!hasCustomFile || chunks.isEmpty()) {
+                        Toast.makeText(context, "Primero añade un documento .txt", Toast.LENGTH_SHORT).show()
+                        openDocLauncher.launch(arrayOf("text/*", "*/*"))
+                        return@Button
+                    }
+                    isProcessing = true
+                    exportSummary = null
+                    liveError = null
+                    scope.launch {
+                        runCatching {
+                            CodeSnapEngine.exportAllChunks(
+                                context = context,
+                                fileName = fileName,
+                                chunks = chunks,
+                                formats = selectedFormats,
+                                theme = captureTheme,
+                                fontOption = fontOption
+                            ) { cur, tot ->
+                                progressCurrent = cur
+                                progressTotal = tot
+                            }
+                        }.onSuccess { summary ->
+                            exportSummary = summary
+                            Toast.makeText(
+                                context,
+                                "Convertidas ${summary.totalFilesSaved} imagen(es) individuales en Galería",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }.onFailure { err ->
+                            liveError = "Error al convertir documento: ${err.message}\n${err.stackTraceToString()}"
+                        }
+                        isProcessing = false
+                    }
+                },
+                enabled = !isProcessing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF00E676),
+                    contentColor = Color.Black
+                ),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.Image, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (hasCustomFile && chunks.isNotEmpty()) {
+                        "Convertir documento .txt (${chunks.size} imágenes)"
+                    } else {
+                        "Convertir documento .txt"
+                    },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+            }
+
+            val summary = exportSummary
+            if (summary != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0D2818)),
+                    border = BorderStroke(1.dp, Color(0xFF00E676)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF00E676))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${summary.totalFilesSaved} imagen(es) guardadas en ${summary.folderDisplay}",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = { shareMultipleImages(context, summary.imageUris) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF00E676),
+                                contentColor = Color.Black
+                            ),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Compartir todas las imágenes (${summary.imageUris.size})", fontWeight = FontWeight.Bold)
+                        }
+                        if (summary.zipUri != null) {
+                            OutlinedButton(
+                                onClick = { shareZipFile(context, summary.zipUri) },
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, Color(0xFF00E676)),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.FolderZip, contentDescription = null, tint = Color(0xFF00E676))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Exportar / Compartir como .ZIP", color = Color(0xFF00E676), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val bmp = previewBitmap
+            if (hasCustomFile && bmp != null && !bmp.isRecycled) {
+                SectionCard(title = "Vista Previa (Imagen 1 de ${chunks.size})") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF262626), RoundedCornerShape(10.dp))
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Vista previa Imagen 1",
+                            modifier = Modifier.fillMaxWidth(),
+                            alignment = Alignment.TopCenter,
+                            contentScale = ContentScale.FillWidth
+                        )
+                    }
+                }
+            }
+
+            SectionCard(title = "3. Formatos de Salida") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -372,153 +544,11 @@ fun CodeSnapScreen() {
                     }
                 }
             }
-                }
-            }
 
-            SectionCard(title = "5. Vista Previa en Tiempo Real (Parte 1 de ${chunks.size})") {
-                val bmp = previewBitmap
-                if (bmp != null && !bmp.isRecycled) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF262626), RoundedCornerShape(10.dp))
-                    ) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Vista previa Parte 1",
-                            modifier = Modifier.fillMaxWidth(),
-                            alignment = Alignment.TopCenter,
-                            contentScale = ContentScale.FillWidth
-                        )
-                    }
-                }
-            }
-
-            if (isProcessing) {
-                SectionCard(title = "Procesando Capturas") {
-                    Text(
-                        text = "Generando parte $progressCurrent de $progressTotal...",
-                        color = Color(0xFF00E676),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val ratio = if (progressTotal > 0) progressCurrent.toFloat() / progressTotal else 0f
-                    LinearProgressIndicator(
-                        progress = { ratio },
-                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFF00E676),
-                        trackColor = Color(0xFF262626)
-                    )
-                }
-            }
-
-            Button(
-                onClick = {
-                    if (chunks.isEmpty()) {
-                        liveError = "No hay contenido válido para generar capturas."
-                        return@Button
-                    }
-                    isProcessing = true
-                    exportSummary = null
-                    liveError = null
-                    scope.launch {
-                        runCatching {
-                            CodeSnapEngine.exportAllChunks(
-                                context = context,
-                                fileName = fileName,
-                                chunks = chunks,
-                                formats = selectedFormats,
-                                theme = captureTheme,
-                                fontOption = fontOption
-                            ) { cur, tot ->
-                                progressCurrent = cur
-                                progressTotal = tot
-                            }
-                        }.onSuccess { summary ->
-                            exportSummary = summary
-                            Toast.makeText(
-                                context,
-                                "Guardadas ${summary.totalFilesSaved} imágenes en Galería",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }.onFailure { err ->
-                            liveError = "Error al exportar capturas: ${err.message}\n${err.stackTraceToString()}"
-                        }
-                        isProcessing = false
-                    }
-                },
-                enabled = !isProcessing,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF00E676),
-                    contentColor = Color.Black
-                ),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Default.Image, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Generar y Guardar ${chunks.size} Parte(s)",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-            }
-
-            val summary = exportSummary
-            if (summary != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0D2016)),
-                    border = BorderStroke(1.dp, Color(0xFF00E676)),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF00E676))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "${summary.totalFilesSaved} archivo(s) guardados en ${summary.folderDisplay}",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Button(
-                            onClick = { shareMultipleImages(context, summary.imageUris) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF00E676),
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Compartir todas las imágenes (${summary.imageUris.size})", fontWeight = FontWeight.Bold)
-                        }
-                        if (summary.zipUri != null) {
-                            OutlinedButton(
-                                onClick = { shareZipFile(context, summary.zipUri) },
-                                modifier = Modifier.fillMaxWidth(),
-                                border = BorderStroke(1.dp, Color(0xFF00E676)),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(Icons.Default.FolderZip, contentDescription = null, tint = Color(0xFF00E676))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Exportar / Compartir como .ZIP", color = Color(0xFF00E676), fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
             Spacer(Modifier.height(20.dp))
         }
+    }
+}
 
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
@@ -572,9 +602,9 @@ private fun LiveErrorBanner(errorText: String, onCopy: () -> Unit, onDismiss: ()
 private fun queryFileName(context: Context, uri: Uri): String {
     context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (cursor.moveToFirst() && nameIndex >= 0) return cursor.getString(nameIndex) ?: "Archivo.txt"
+        if (cursor.moveToFirst() && nameIndex >= 0) return cursor.getString(nameIndex) ?: "Documento.txt"
     }
-    return uri.lastPathSegment?.substringAfterLast("/") ?: "Archivo.txt"
+    return uri.lastPathSegment?.substringAfterLast("/") ?: "Documento.txt"
 }
 
 private fun shareMultipleImages(context: Context, uris: List<Uri>) {
@@ -584,7 +614,7 @@ private fun shareMultipleImages(context: Context, uris: List<Uri>) {
         putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(intent, "Compartir capturas de código"))
+    context.startActivity(Intent.createChooser(intent, "Compartir imágenes generadas"))
 }
 
 private fun shareZipFile(context: Context, zipUri: Uri) {
