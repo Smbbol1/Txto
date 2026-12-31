@@ -271,7 +271,7 @@ fun CodeSnapScreen() {
 
     fun onRequestSelectDocument() {
         if (!rememberedManagerPkg.isNullOrBlank()) {
-            launchWithFileManager(rememberedManagerPkg)
+            launchWithFileManager(if (rememberedManagerPkg == "SYSTEM_DEFAULT") null else rememberedManagerPkg)
         } else {
             rememberChoiceChecked = true
             showFileManagerDialog = true
@@ -336,7 +336,7 @@ fun CodeSnapScreen() {
                                 .background(Color(0xFF1E1E1E))
                                 .border(1.dp, Color(0xFF2E2E2E), RoundedCornerShape(10.dp))
                                 .clickable {
-                                    showFileManagerDialog = false
+                                    if (rememberChoiceChecked) { rememberedManagerPkg = "SYSTEM_DEFAULT"; rememberedManagerLabel = "Selector del sistema"; prefs.edit().putString("remembered_fm_pkg", "SYSTEM_DEFAULT").putString("remembered_fm_label", "Selector del sistema").apply() }; showFileManagerDialog = false
                                     launchWithFileManager(null)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -348,25 +348,7 @@ fun CodeSnapScreen() {
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rememberChoiceChecked = !rememberChoiceChecked }
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = rememberChoiceChecked,
-                            onCheckedChange = { rememberChoiceChecked = it },
-                            colors = CheckboxDefaults.colors(checkedColor = Color(0xFF00E676), checkmarkColor = Color.Black)
-                        )
-                        Text(
-                            text = "Recordar este gestor de archivos",
-                            color = Color(0xFFE0E0E0),
-                            fontSize = 13.sp
-                        )
                     }
-                }
             },
             confirmButton = {
                 TextButton(onClick = { showFileManagerDialog = false }) {
@@ -376,40 +358,85 @@ fun CodeSnapScreen() {
         )
     }
 
+    val cfg = LocalConfiguration.current
+    val isTablet = cfg.screenWidthDp >= 600
+    val isCompact = cfg.screenWidthDp < 380
     Scaffold(containerColor = Color(0xFF000000)) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = if (isTablet) 720.dp else 540.dp)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = if (isTablet) 24.dp else if (isCompact) 12.dp else 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTablet) 16.dp else 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Texto a Imágenes Pro",
-                        fontSize = 22.sp,
+                        fontSize = if (isTablet) 26.sp else if (isCompact) 19.sp else 21.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Convierte documentos .txt en imágenes individuales",
-                        fontSize = 12.sp,
-                        color = Color(0xFF9E9E9E)
+                        fontSize = if (isTablet) 13.sp else 11.sp,
+                        color = Color(0xFF9E9E9E),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .background(Color(0xFF0D2818), RoundedCornerShape(20.dp))
-                        .border(1.dp, Color(0xFF00E676), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("1080px HD", color = Color(0xFF00E676), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .wrapContentWidth()
+                            .background(Color(0xFF0D2818), RoundedCornerShape(20.dp))
+                            .border(1.dp, Color(0xFF00E676), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("1080px HD", color = Color(0xFF00E676), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .wrapContentWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF141414))
+                            .border(1.dp, if (!rememberedManagerPkg.isNullOrBlank()) Color(0xFF00E676) else Color(0xFF2E2E2E), RoundedCornerShape(20.dp))
+                            .clickable {
+                                rememberChoiceChecked = !rememberedManagerPkg.isNullOrBlank()
+                                showFileManagerDialog = true
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (!rememberedManagerPkg.isNullOrBlank()) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = null,
+                            tint = Color(0xFF00E676),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = rememberedManagerLabel ?: "Elegir gestor",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
@@ -429,19 +456,21 @@ fun CodeSnapScreen() {
                     onClick = { onRequestSelectDocument() },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .heightIn(min = 50.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color(0xFF00E676),
                         contentColor = Color.Black
                     ),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (hasCustomFile) "Cambiar documento ($fileName)" else "Añadir documento .txt",
+                        text = if (hasCustomFile) "Cambiar ($fileName)" else "Añadir documento .txt",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = if (isCompact) 13.sp else 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -803,6 +832,7 @@ fun CodeSnapScreen() {
             }
 
             Spacer(Modifier.height(20.dp))
+        }
         }
     }
 }
