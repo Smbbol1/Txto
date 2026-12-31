@@ -287,6 +287,14 @@ fun CodeSnapScreen() {
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (rememberChoiceChecked) Color(0xFF0D2818) else Color(0xFF1E1E1E)).border(1.dp, if (rememberChoiceChecked) Color(0xFF00E676) else Color(0xFF2E2E2E), RoundedCornerShape(10.dp)).clickable { rememberChoiceChecked = !rememberChoiceChecked }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(if (rememberChoiceChecked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, contentDescription = null, tint = if (rememberChoiceChecked) Color(0xFF00E676) else Color(0xFF9E9E9E), modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(text = if (rememberChoiceChecked) "Recordar gestor elegido" else "Preguntar siempre al abrir", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Checkbox(checked = rememberChoiceChecked, onCheckedChange = { rememberChoiceChecked = it }, colors = CheckboxDefaults.colors(checkedColor = Color(0xFF00E676), checkmarkColor = Color.Black))
+                    }
                     Text(
                         text = "Selecciona con qué aplicación quieres abrir tu documento .txt:",
                         color = Color(0xFFB0B0B0),
