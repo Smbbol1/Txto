@@ -21,6 +21,7 @@ import android.text.style.ForegroundColorSpan
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -295,6 +296,7 @@ object CodeSnapEngine {
 
         ZipOutputStream(FileOutputStream(zipFile)).use { zipOut ->
             chunks.forEachIndexed { index, chunk ->
+                ensureActive()
                 onProgress(index + 1, chunks.size)
                 val bitmap = renderChunkBitmap(fileName, chunk, theme, fontOption)
                 try {
