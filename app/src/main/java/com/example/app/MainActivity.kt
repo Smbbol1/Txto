@@ -490,8 +490,7 @@ fun CodeSnapScreen() {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-
+                Spacer(Modifier.height(10.dp))
                 if (isProcessing) {
                     SectionCard(title = "Convirtiendo documento a imágenes") {
                         Text(
@@ -571,15 +570,14 @@ fun CodeSnapScreen() {
                         fontSize = 15.sp
                     )
                 }
-                    if (isProcessing) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
+                    Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    enabled = isProcessing,
                             onClick = { exportJob?.cancel(); exportJob = null; isProcessing = false; Toast.makeText(context, "Conversion cancelada", Toast.LENGTH_SHORT).show() },
                             modifier = Modifier.fillMaxWidth().height(46.dp),
                             border = BorderStroke(1.dp, Color(0xFFFF5252)),
                             shape = RoundedCornerShape(12.dp)
                         ) { Text("Cancelar conversion", color = Color(0xFFFF5252), fontWeight = FontWeight.Bold, fontSize = 14.sp) }
-                    }
 
                 val summary = exportSummary
                 if (summary != null) {
